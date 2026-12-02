@@ -1,12 +1,12 @@
 # Zap
 
-Zap is a cross platform package manager written in Go for installing self-contained apps laid out as described by the [App Bundle File System Layout Specification](https://everyhue.me/app-bundle-spec/).
+Zap is a cross-platform package manager written in Go for installing self-contained apps laid out as described by the [App Bundle File System Layout Specification](https://everyhue.me/app-bundle-spec/).
 
 Goals:
 
 * We want cross-platform and cross-distro packaging that just works.
 * We want to make the process of building a package as simple as uploading a github repo.
-* We want to encourage the proliferation of self-contained apps. Files should not be sprayed across the file-system heirarchy.
+* We want to encourage the proliferation of self-contained apps. Files should not be sprayed across the file-system hierarchy.
 * We want to replace `curl install.sh | sh` with a more formalized package management system that just works across all distros and platforms.
 
 ## Install
@@ -22,14 +22,14 @@ This downloads and unpack's the latest bundle package for zap into `~/.apps/io.g
 ## Usage
 
 ```
-# installs a bundle
+# install a bundle or a github url
 zap install <archive|github-url>
 
-# show all installed app bundles
+# show all installed app bundles and where they came from
 zap list
 
 # update a bundle or all bundles
-zap update [<id>...] | --all
+zap update <id> | --all
 
 # remove an app bundle
 zap remove <id>
@@ -114,32 +114,51 @@ A Github `release` source updates to the repository's latest release.  A Github 
 `zap bundle <dir>` packs a directory tree into an archive you can publish as a release
 asset, and that `zap install` can unpack and install.
 
-The directory tree may take any of the following forms:
+The directory tree may take either of two forms: a bundle root (`app.toml` beside
+`contents/`), or a flat source tree (`app.toml` beside the files themselves). Zap
+moves `app.toml` to the right place when it generates the bundle, and the archive
+always holds an app root at its top level:
 
-Either a bundle root (`app.toml` beside `contents/`) or a flat source tree (`app.toml` beside the
-files). Zap will automatically move `app.toml` to the right location when generating the bundle.
+```
+app.toml
+contents/bin/zap
+```
 
- ```
-zap bundle build/io.github.huyng.zap --out dist --version v1.0.0
+```
+$ zap bundle build --out dist --os linux --arch arm64 --version v1.0.0
+packing build (4 paths)
+bundled io.github.huyng.zap v1.0.0
   archive: dist/io.github.huyng.zap-linux-arm64.tar.gz
   checksum: dist/io.github.huyng.zap-linux-arm64.tar.gz.sha256sum
+  entrypoint: bin/zap
 ```
+
+The archive is named `<id>-<os>-<arch>`, taken from the manifest and the two
+platform flags. Those tokens matter: `zap install <release-url>` picks an asset
+by matching them in the file name, so a release built without them cannot be
+found.
 
 Two things happen besides packing. `--version` records the version you pass in
 the archive's `app.toml`, so a release build does not have to rewrite the
 manifest first. And a `.sha256sum` is written beside the archive, so the pair is
-a finished release asset: `zap install` verifies against it.
+a finished release asset.
 
-It is the project's repsonsibility to compile the code and to author `app.toml`. `zap bundle` packs it:
+It is the project's responsibility to compile the code and to author `app.toml`. `zap bundle` packs it:
 
 ```make
-ID := io.github.huyng.zap
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0)
 
 bundle:
-	GOOS=linux GOARCH=arm64 go build -trimpath -o build/$(ID)/contents/bin/zap .
-	cp app.toml build/$(ID)/app.toml
-	zap bundle build/$(ID) --out dist --os linux --arch arm64 --version $(VERSION)
+	rm -rf build
+	mkdir -p build/contents/bin
+	GOOS=linux GOARCH=arm64 go build -trimpath -o build/contents/bin/zap .
+	cp app.toml build/app.toml
+	zap bundle build --out dist --os linux --arch arm64 --version $(VERSION)
 ```
+
+Upload `dist/*.tar.gz` and `dist/*.sha256sum` to a GitHub release, and anyone can
+install the result with `zap install <release-url>`.
+
 ## Further documentation
 
 * [Homepage & Docs](https://huyng.github.io/zap)
