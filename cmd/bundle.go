@@ -9,9 +9,10 @@ import (
 )
 
 var bundleFlags struct {
-	out  string
-	os   string
-	arch string
+	out     string
+	os      string
+	arch    string
+	version string
 }
 
 var bundleCmd = &cobra.Command{
@@ -44,6 +45,10 @@ The archive is named <id>-<os>-<arch>, with the platform tokens taken from
 --os and --arch so that "zap install <release-url>" can find it in a release.
 Pass --os "" to leave a token out.
 
+A .sha256sum file is written beside the archive, so the pair can be published
+as a release asset as they are. --version records a version other than the one
+in the tree, for a build whose tag is known only where it is packed.
+
 Nothing is written inside <dir>. Archives are reproducible: entries are sorted
 and timestamps fixed, so the same tree always packs to the same bytes.
 
@@ -60,21 +65,24 @@ func init() {
 	flags.StringVar(&bundleFlags.out, "out", "", "directory to write the archive to (default the current directory)")
 	flags.StringVar(&bundleFlags.os, "os", runtime.GOOS, "platform token in the archive name (empty to leave it out)")
 	flags.StringVar(&bundleFlags.arch, "arch", runtime.GOARCH, "architecture token in the archive name (empty to leave it out)")
+	flags.StringVar(&bundleFlags.version, "version", "", "version to record in the packed app.toml (default: the one in the tree)")
 }
 
 func runBundle(cmd *cobra.Command, args []string) error {
 	result, err := pack.Bundle(args[0], pack.Options{
-		OutDir: bundleFlags.out,
-		OS:     bundleFlags.os,
-		Arch:   bundleFlags.arch,
-		Log:    cmd.OutOrStdout(),
+		OutDir:  bundleFlags.out,
+		OS:      bundleFlags.os,
+		Arch:    bundleFlags.arch,
+		Version: bundleFlags.version,
+		Log:     cmd.OutOrStdout(),
 	})
 	if err != nil {
 		return err
 	}
 
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "bundled %s %s\n  archive: %s\n", result.Manifest.ID, result.Manifest.Version, result.Path)
+	fmt.Fprintf(out, "bundled %s %s\n  archive: %s\n  checksum: %s\n",
+		result.Manifest.ID, result.Manifest.Version, result.Path, result.SumPath)
 	if result.Manifest.Runnable() {
 		fmt.Fprintf(out, "  entrypoint: %s\n", result.Manifest.Entrypoint)
 	} else {

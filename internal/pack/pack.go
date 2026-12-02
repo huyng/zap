@@ -3,6 +3,9 @@
 package pack
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/huyng/zap/internal/bundle"
 )
@@ -26,6 +30,10 @@ type Options struct {
 	// arm64. An empty token is left out of the name.
 	OS   string
 	Arch string
+	// Version, when set, overrides the manifest's version in the packed
+	// archive. It exists so a release build does not have to rewrite app.toml
+	// before packing: the tag is known where the bundle is made.
+	Version string
 	// Log receives progress messages; nil discards them.
 	Log io.Writer
 }
@@ -36,6 +44,11 @@ type Result struct {
 	Manifest *bundle.Manifest
 	// Path is the archive that was written.
 	Path string
+	// SHA256 is the digest of the archive, also written to Path+".sha256sum"
+	// so a release can be published with the checksum beside it.
+	SHA256 string
+	// SumPath is that checksum file.
+	SumPath string
 }
 
 // Bundle packs srcDir into a bundle archive and reports where it landed.
@@ -45,9 +58,10 @@ type Result struct {
 // is transformed the way §6 describes: the manifest goes to the archive root
 // and everything else goes under contents/.
 //
-// Either way the archive holds exactly one <id>/ directory, named from the
-// manifest, so the result installs with Installer.InstallArchive. The name of
-// srcDir itself is never used, and no file is ever written inside it.
+// Either way the archive holds an app root at its own top level: app.toml
+// beside contents/. There is no <id>/ wrapper, because the manifest already
+// names the id and a directory repeating it could only disagree with it. The
+// name of srcDir itself is never used, and no file is ever written inside it.
 //
 // Args:
 //
@@ -64,15 +78,35 @@ func Bundle(srcDir string, opts Options) (*Result, error) {
 		return nil, err
 	}
 
+	versionChanged := false
+	if strings.TrimSpace(opts.Version) == "" && opts.Version != "" {
+		return nil, fmt.Errorf("the version to record must not be blank")
+	}
+	if opts.Version != "" && opts.Version != m.Version {
+		m.Version = opts.Version
+		if err := m.Validate(); err != nil {
+			return nil, err
+		}
+		versionChanged = true
+	}
+
 	name := archiveName(m.ID, opts.OS, opts.Arch)
 	path, err := filepath.Abs(filepath.Join(opts.OutDir, name))
 	if err != nil {
 		return nil, err
 	}
 
-	entries, err := collect(srcDir, m.ID, flat, path)
+	entries, err := collect(srcDir, flat, path)
 	if err != nil {
 		return nil, err
+	}
+
+	if versionChanged {
+		// The archive carries the manifest, so the override has to reach the
+		// bytes that are packed, not just the struct.
+		if err := setPackedManifest(entries, m, flat); err != nil {
+			return nil, err
+		}
 	}
 
 	logf(opts.Log, "packing %s (%d paths)", srcDir, len(entries))
@@ -80,7 +114,12 @@ func Bundle(srcDir string, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Manifest: m, Path: written}, nil
+
+	sum, sumPath, err := writeChecksum(written, name)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Manifest: m, Path: written, SHA256: sum, SumPath: sumPath}, nil
 }
 
 // readSource loads the manifest from srcDir and reports whether the tree is a
@@ -130,13 +169,33 @@ type entry struct {
 	name string
 	// info describes the path itself; a symlink is described as a symlink.
 	info fs.FileInfo
+	// data, when set, replaces the file's contents. The packed manifest uses
+	// it so a --version override lands in the archive without rewriting the
+	// source tree.
+	data []byte
 }
 
-// collect walks srcDir and maps it onto archive paths. Every path is placed
-// under <id>/, and a flat tree's files land under <id>/contents/. The archive
-// being written is skipped, so packing into the source tree cannot include
-// itself.
-func collect(srcDir, id string, flat bool, skip string) ([]entry, error) {
+// size is the number of bytes the entry contributes.
+func (e entry) size() int64 {
+	if e.data != nil {
+		return int64(len(e.data))
+	}
+	return e.info.Size()
+}
+
+// body reads the entry's contents.
+func (e entry) body() (io.Reader, error) {
+	if e.data != nil {
+		return bytes.NewReader(e.data), nil
+	}
+	return os.Open(e.src)
+}
+
+// collect walks srcDir and maps it onto archive paths. A bundle root keeps its
+// shape; a flat tree's files land under contents/, with its manifest at the
+// archive root. The archive being written is skipped, so packing into the
+// source tree cannot include itself.
+func collect(srcDir string, flat bool, skip string) ([]entry, error) {
 	root, err := filepath.Abs(srcDir)
 	if err != nil {
 		return nil, err
@@ -157,9 +216,12 @@ func collect(srcDir, id string, flat bool, skip string) ([]entry, error) {
 		}
 		rel = filepath.ToSlash(rel)
 
-		name := id + "/" + rel
+		// The archive holds an app root: app.toml beside contents/, with no
+		// <id>/ wrapper. The manifest already carries the id, and a directory
+		// name repeating it could only disagree with it.
+		name := rel
 		if flat && rel != bundle.ManifestFile {
-			name = id + "/" + bundle.ContentsDir + "/" + rel
+			name = bundle.ContentsDir + "/" + rel
 		}
 
 		info, err := d.Info()
@@ -223,6 +285,72 @@ func writeArchive(dir, name string, entries []entry) (string, error) {
 		return "", err
 	}
 	return final, nil
+}
+
+// setPackedManifest replaces the manifest entry's contents with m, so the
+// archive holds the manifest that was actually used.
+//
+// Args:
+//
+//	entries: the archive contents, modified in place.
+//	m: the manifest to pack.
+//	flat: whether the tree is flat, which decides where the manifest sits.
+//
+// Returns:
+//
+//	An error if the entry cannot be found or the manifest cannot be encoded.
+func setPackedManifest(entries []entry, m *bundle.Manifest, flat bool) error {
+	want := bundle.ManifestFile
+	for i, e := range entries {
+		if e.name != want {
+			continue
+		}
+		data, err := m.Encode()
+		if err != nil {
+			return err
+		}
+		entries[i].data = data
+		return nil
+	}
+	return fmt.Errorf("no %s in the archive to update", want)
+}
+
+// writeChecksum digests the archive and writes a sha256sum-compatible file
+// beside it. Releases publish that file, and both install.sh and `zap update`
+// look for it, so packing produces a complete release artifact.
+//
+// Args:
+//
+//	archive: the archive that was just written.
+//	name: its file name, used in the checksum file.
+//
+// Returns:
+//
+//	The hex digest, the checksum file's path, or an error if either the read or
+//	the write fails.
+func writeChecksum(archive, name string) (string, string, error) {
+	f, err := os.Open(archive)
+	if err != nil {
+		return "", "", err
+	}
+	digest := sha256.New()
+	_, copyErr := io.Copy(digest, f)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", "", copyErr
+	}
+	if closeErr != nil {
+		return "", "", closeErr
+	}
+
+	sum := hex.EncodeToString(digest.Sum(nil))
+	path := archive + ".sha256sum"
+	// The two-space separator is what `sha256sum -c` expects.
+	line := fmt.Sprintf("%s  %s\n", sum, name)
+	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+		return "", "", err
+	}
+	return sum, path, nil
 }
 
 // logf writes one progress line, if a log is configured.

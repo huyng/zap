@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,36 @@ type Result struct {
 	Exposed  string
 	// Receipt is the install record written to the root (§6.1).
 	Receipt *bundle.Receipt
+}
+
+// checkArchiveShape reports whether an unpacked archive holds an app root at its
+// top level, naming what it found instead when it does not. It exists so the
+// error can name the archive rather than the staging directory inside it.
+//
+// Args:
+//
+//	unpacked: the directory the archive was extracted into.
+//	label: how to name the archive in the error.
+//
+// Returns:
+//
+//	An error when the archive is not shaped like a bundle.
+func checkArchiveShape(unpacked, label string) error {
+	entries, err := os.ReadDir(unpacked)
+	if err != nil {
+		return err
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if slices.Equal(names, []string{bundle.ContentsDir, bundle.ManifestFile}) ||
+		slices.Equal(names, []string{bundle.ManifestFile, bundle.ContentsDir}) {
+		return nil
+	}
+	return fmt.Errorf("%s is not an app bundle: its top level holds %v, expected %s and %s/",
+		label, names, bundle.ManifestFile, bundle.ContentsDir)
 }
 
 // fetched is a bundle that has been downloaded and wrapped but not installed.
@@ -91,7 +122,8 @@ func (i *Installer) mode() promoteMode {
 //
 // Args:
 //
-//	archivePath: a .tar.gz, .tgz or .zip file whose root holds one <id>/.
+//	archivePath: a .tar.gz, .tgz or .zip holding an app root: app.toml beside
+//	  contents/ at its top level.
 //
 // Returns:
 //
@@ -126,20 +158,14 @@ func (i *Installer) fetchArchive(archivePath string) (*fetched, error) {
 		return nil, err
 	}
 
-	prepared, err := singleBundleDir(unpacked)
-	if err != nil {
+	if err := checkArchiveShape(unpacked, filepath.Base(archivePath)); err != nil {
 		os.RemoveAll(staging)
 		return nil, err
 	}
-
-	m, err := bundle.VerifyDir(prepared)
+	m, err := bundle.VerifyDir(unpacked)
 	if err != nil {
 		os.RemoveAll(staging)
 		return nil, err
-	}
-	if name := filepath.Base(prepared); name != m.ID {
-		os.RemoveAll(staging)
-		return nil, fmt.Errorf("bundle directory %q does not match manifest id %q", name, m.ID)
 	}
 
 	sha, err := fileSHA256(archivePath)
@@ -149,7 +175,7 @@ func (i *Installer) fetchArchive(archivePath string) (*fetched, error) {
 	}
 	return &fetched{
 		staging:  staging,
-		prepared: prepared,
+		prepared: unpacked,
 		manifest: m,
 		receipt: &bundle.Receipt{
 			Source: bundle.ReceiptSource{

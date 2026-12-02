@@ -33,7 +33,7 @@ func writeTarGz(w io.Writer, entries []entry) error {
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
-		if err := copyFile(tw, e.src); err != nil {
+		if err := copyEntry(tw, e); err != nil {
 			return err
 		}
 	}
@@ -71,7 +71,7 @@ func tarHeader(e entry) (*tar.Header, error) {
 		hdr.Mode = 0o777
 	case e.info.Mode().IsRegular():
 		hdr.Typeflag = tar.TypeReg
-		hdr.Size = e.info.Size()
+		hdr.Size = e.size()
 	default:
 		return nil, fmt.Errorf("%s: cannot pack %s", e.src, e.info.Mode().Type())
 	}
@@ -83,32 +83,36 @@ func tarHeader(e entry) (*tar.Header, error) {
 //
 // Args:
 //
-//	name: the symlink's path inside the archive, starting with <id>/.
+//	name: the symlink's path inside the archive.
 //	target: the link's target, as stored in the archive.
 //
 // Returns:
 //
-//	An error if the target is absolute or climbs out of <id>/.
+//	An error if the target is absolute or climbs out of the app root.
 func checkLink(name, target string) error {
 	if path.IsAbs(target) {
 		return fmt.Errorf("symlink %s points to absolute path %s", name, target)
 	}
-	prefix := name[:strings.Index(name, "/")]
+
+	// Archive paths are relative to the archive root, so a link escapes only by
+	// climbing out of it.
 	resolved := path.Join(path.Dir(name), target)
-	if resolved != prefix && !strings.HasPrefix(resolved, prefix+"/") {
+	if resolved == ".." || strings.HasPrefix(resolved, "../") {
 		return fmt.Errorf("symlink %s -> %s escapes the bundle", name, target)
 	}
 	return nil
 }
 
-// copyFile copies the contents of src into w.
-func copyFile(w io.Writer, src string) error {
-	f, err := os.Open(src)
+// copyEntry writes the entry's bytes into w, whether they come from disk or
+// from an in-memory override.
+func copyEntry(w io.Writer, e entry) error {
+	r, err := e.body()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	_, err = io.Copy(w, f)
+	if closer, ok := r.(io.Closer); ok {
+		defer closer.Close()
+	}
+	_, err = io.Copy(w, r)
 	return err
 }

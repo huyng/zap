@@ -189,8 +189,8 @@ func TestBuildRejectsInvalidTreeManifest(t *testing.T) {
 	}
 }
 
-// bundleArchive writes a bundle-shaped archive: one <id>/ holding app.toml and
-// contents/, which is what a project publishes when it ships its own bundles.
+// bundleArchive writes a bundle-shaped archive: app.toml beside contents/ at
+// the archive's own top level, which is what `zap bundle` produces.
 func bundleArchive(t *testing.T, dir string, files map[string]string) string {
 	t.Helper()
 
@@ -204,7 +204,7 @@ func bundleArchive(t *testing.T, dir string, files map[string]string) string {
 
 	for name, body := range files {
 		hdr := &tar.Header{
-			Name: "org.example.prebuilt/" + name,
+			Name: name,
 			Mode: 0o755,
 			Size: int64(len(body)),
 		}
@@ -252,7 +252,7 @@ func TestBuildAdoptsPrebuiltBundle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(out, bundle.ContentsDir, "bin", "tool")); err != nil {
 		t.Errorf("expected contents/bin/tool, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(out, bundle.ContentsDir, "org.example.prebuilt")); err == nil {
+	if _, err := os.Stat(filepath.Join(out, bundle.ContentsDir, "app.toml")); err == nil {
 		t.Error("the bundle was wrapped inside itself")
 	}
 	if _, err := bundle.VerifyDir(out); err != nil {

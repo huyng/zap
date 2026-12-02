@@ -234,8 +234,9 @@ func DeclaredFromTree(treeDir string) (Declared, error) {
 	return d, nil
 }
 
-// Write encodes m as an app.toml at path.
-func Write(m *Manifest, path string) error {
+// Encode renders m as app.toml bytes, for callers that pack the manifest into an
+// archive rather than writing it to a file.
+func (m *Manifest) Encode() ([]byte, error) {
 	raw := rawManifest{
 		ID:          m.ID,
 		Name:        m.Name,
@@ -252,12 +253,18 @@ func Write(m *Manifest, path string) error {
 
 	data, err := toml.Marshal(raw)
 	if err != nil {
-		return fmt.Errorf("encoding %s: %w", ManifestFile, err)
+		return nil, fmt.Errorf("encoding %s: %w", ManifestFile, err)
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	return data, nil
+}
+
+// Write encodes m as an app.toml at path.
+func Write(m *Manifest, path string) error {
+	data, err := m.Encode()
+	if err != nil {
 		return err
 	}
-	return nil
+	return os.WriteFile(path, data, 0o644)
 }
 
 // ErrNotABundle is returned when a directory does not look like a bundle root.

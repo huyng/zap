@@ -66,8 +66,9 @@ From a simple git repo to pre-packaged binary distribution bundles, zap provides
   zap install https://github.com/neovim/neovim/releases/tag/v0.12.2
   ```
 
-- **A bundle archive** - Any `.tar.gz`, `.tgz` or `.zip` whose root conforms to the [App Bundle File System Layout](https://everyhue.me/app-bundle-spec/) (holds exactly
-  one `<id>/` directory containing `app.toml` and `contents/`.
+- **A bundle archive** - Any `.tar.gz`, `.tgz` or `.zip` holding an app root at
+  its top level, conforming to the [App Bundle File System Layout](https://everyhue.me/app-bundle-spec/):
+  `app.toml` beside `contents/`, with no `<id>/` wrapper.
 
   ```
   # install a pre-packaged bundle from local filesystem
@@ -119,9 +120,15 @@ Either a bundle root (`app.toml` beside `contents/`) or a flat source tree (`app
 files). Zap will automatically move `app.toml` to the right location when generating the bundle.
 
  ```
-zap bundle build/io.github.huyng.zap --out dist
+zap bundle build/io.github.huyng.zap --out dist --version v1.0.0
   archive: dist/io.github.huyng.zap-linux-arm64.tar.gz
+  checksum: dist/io.github.huyng.zap-linux-arm64.tar.gz.sha256sum
 ```
+
+Two things happen besides packing. `--version` records the version you pass in
+the archive's `app.toml`, so a release build does not have to rewrite the
+manifest first. And a `.sha256sum` is written beside the archive, so the pair is
+a finished release asset: `zap install` verifies against it.
 
 It is the project's repsonsibility to compile the code and to author `app.toml`. `zap bundle` packs it:
 
@@ -131,7 +138,7 @@ ID := io.github.huyng.zap
 bundle:
 	GOOS=linux GOARCH=arm64 go build -trimpath -o build/$(ID)/contents/bin/zap .
 	cp app.toml build/$(ID)/app.toml
-	zap bundle build/$(ID) --out dist --os linux --arch arm64
+	zap bundle build/$(ID) --out dist --os linux --arch arm64 --version $(VERSION)
 ```
 ## Further documentation
 

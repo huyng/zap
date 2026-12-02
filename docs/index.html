@@ -125,12 +125,12 @@ zap bundle &lt;dir&gt; [--out dist]                      # pack a tree for relea
 
 	<h2>A bundle</h2>
 
-	<p>An archive holding exactly one <code>&lt;id&gt;/</code> directory, with an
-	<code>app.toml</code> beside a <code>contents/</code> tree:</p>
+	<p>An archive holding an app root at its top level: an <code>app.toml</code>
+	beside a <code>contents/</code> tree, and no directory wrapping them. The
+	manifest already names the id.</p>
 
-<pre><code>org.example.tool/
-├── app.toml
-└── contents/bin/tool</code></pre>
+<pre><code>app.toml
+contents/bin/tool</code></pre>
 
 <pre><code>id = "org.example.tool"      # lowercase, dot-separated, names the app root
 name = "tool"

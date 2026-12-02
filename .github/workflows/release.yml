@@ -37,17 +37,16 @@ jobs:
       - name: Check the archives install
         run: |
           # A release that is not installable should not be published: unpack
-          # each archive and confirm it is a bundle root with an entrypoint.
-          id=io.github.huyng.zap
+          # each archive and confirm it holds an app root at its top level.
           for archive in dist/*.tar.gz; do
             work=$(mktemp -d)
             tar -xzf "$archive" -C "$work"
 
-            if [ ! -f "$work/$id/app.toml" ] || [ ! -d "$work/$id/contents" ]; then
-              echo "::error::$archive is not a bundle root"
+            if [ ! -f "$work/app.toml" ] || [ ! -d "$work/contents" ]; then
+              echo "::error::$archive is not an app root: app.toml and contents/ belong at its top level"
               exit 1
             fi
-            if [ -e "$work/$id/receipt.toml" ]; then
+            if [ -e "$work/receipt.toml" ]; then
               echo "::error::$archive ships a receipt.toml, which bundles must not carry"
               exit 1
             fi
@@ -56,7 +55,7 @@ jobs:
             case "$archive" in
             *linux-amd64*)
               if [ "$(uname -s)/$(uname -m)" = "Linux/x86_64" ]; then
-                "$work/$id/contents/bin/zap" --help >/dev/null || {
+                "$work/contents/bin/zap" --help >/dev/null || {
                   echo "::error::$archive does not run on this runner"
                   exit 1
                 }

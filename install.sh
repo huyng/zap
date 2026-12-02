@@ -33,10 +33,11 @@ got=$(sha "$tmp/$archive")
 [ "$(cut -d' ' -f1 "$tmp/sums")" = "$got" ] ||
 	{ echo "zap: $archive does not match its published checksum" >&2; exit 1; }
 
-# Unpack next to the others and link the entrypoint. A re-run replaces the tree
-# and leaves data/, cache/ and run/ alone; `zap update` does the atomic swap.
-mkdir -p "$apps" "$HOME/.local/bin"
-tar xzf "$tmp/$archive" -C "$apps"
+# The archive is an app root: app.toml beside contents/. Unpack it beside the
+# others under its id, which only this script knows, then link the entrypoint.
+# A re-run replaces the tree and leaves data/, cache/ and run/ alone.
+mkdir -p "$apps/$id" "$HOME/.local/bin"
+tar xzf "$tmp/$archive" -C "$apps/$id"
 
 printf '[source]\nkind = "release"\nurl = "%s"\n\n[artifact]\nname = "%s"\nsha256 = "%s"\n\n[installer]\nname = "zap-install"\n' \
 	"$page" "$archive" "$got" >"$apps/$id/receipt.toml"
