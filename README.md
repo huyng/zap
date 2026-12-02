@@ -4,7 +4,7 @@ Zap is a cross-platform package manager written in Go for installing self-contai
 
 Goals:
 
-* We want cross-platform and cross-distro packaging that just works.
+* We want cross-platform and cross-distro packaging that just works. It has no external dependencies other than the cross-compiled native golang binary itself.
 * We want to make the process of building a package as simple as uploading a github repo.
 * We want to encourage the proliferation of self-contained apps. Files should not be sprayed across the file-system hierarchy.
 * We want to replace `curl install.sh | sh` with a more formalized package management system that just works across all distros and platforms.
