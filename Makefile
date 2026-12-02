@@ -2,10 +2,9 @@
 #
 # `make bundle` produces one conforming bundle archive per platform, which is
 # what install.sh downloads and what `zap install <release-url>` installs.
-# Each archive holds <id>/app.toml and <id>/contents/bin/zap, and a .sha256sum
-# beside it, so dist/ is a finished release.
+# Each archive holds app.toml and contents/ at its top level - an app root - and
+# a .sha256sum beside it, so dist/ is a finished release.
 
-APP_ID := io.github.huyng.zap
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0)
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 DIST := dist
@@ -33,13 +32,13 @@ $(PACKER): $(SOURCES) go.mod
 	go build -trimpath -o $(PACKER) .
 
 bundle: $(PACKER)
-	@rm -rf $(DIST)/$(APP_ID)*
+	@rm -rf $(DIST)
 	@mkdir -p $(DIST)
 	@for platform in $(PLATFORMS); do \
 		os=$${platform%/*}; \
 		arch=$${platform#*/}; \
-		root=$(BUILD)/$$os-$$arch/$(APP_ID); \
-		echo "building $(APP_ID) for $$os/$$arch"; \
+		root=$(BUILD)/$$os-$$arch; \
+		echo "building for $$os/$$arch"; \
 		rm -rf $(BUILD)/$$os-$$arch; \
 		mkdir -p $$root/contents/bin; \
 		GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w" \
