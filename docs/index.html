@@ -141,6 +141,66 @@ entrypoint = "bin/tool"      # optional: omit for a payload that runs nothing</c
 	<code>contents/</code>, nothing fetched when it starts. That is what makes
 	deleting the directory a complete uninstall.</p>
 
+	<h2 id="naming">Naming a release</h2>
+
+	<p><code>zap install &lt;release-url&gt;</code> cannot see inside an archive
+	before it downloads one, so it chooses between a release's assets by reading
+	their file names. Name an archive for the platform it runs on, and the right
+	one is found; name it something else and you get an error listing what the
+	release does publish.</p>
+
+	<p><code>zap bundle</code> writes the name for you, as
+	<code>&lt;id&gt;-&lt;os&gt;-&lt;arch&gt;.tar.gz</code> from its
+	<code>--os</code> and <code>--arch</code> flags:</p>
+
+<pre><code>zap bundle build --out dist --os linux --arch arm64
+  archive: org.example.tool-linux-arm64.tar.gz</code></pre>
+
+	<p>A host looks for its own words in those names, as whole words only.
+	<code>tool-linux-arm64.tar.gz</code> matches; <code>toollinuxarm64.tar.gz</code>
+	does not. That is what stops <code>win</code> matching inside
+	<code>darwin</code>, and why an Apple build is never installed on Windows.</p>
+
+	<table>
+		<tr>
+			<th>Name</th>
+			<th>Installs on</th>
+		</tr>
+		<tr>
+			<td><code>tool-linux-arm64.tar.gz</code></td>
+			<td>Linux on arm64 only</td>
+		</tr>
+		<tr>
+			<td><code>tool-linux-any.tar.gz</code></td>
+			<td>Linux on any architecture</td>
+		</tr>
+		<tr>
+			<td><code>tool-any-any.tar.gz</code> or <code>tool.tar.gz</code></td>
+			<td>anything</td>
+		</tr>
+		<tr>
+			<td><code>tool-macos-universal.zip</code></td>
+			<td>macOS on Intel or Apple Silicon</td>
+		</tr>
+		<tr>
+			<td><code>tool-darwin-arm64.tar.gz</code></td>
+			<td>macOS on Apple Silicon only</td>
+		</tr>
+	</table>
+
+	<p><code>any</code> is how a name says it is portable, and a name with no
+	platform words at all reads the same way. <code>universal</code> and
+	<code>universal2</code> mean both macOS architectures, since one binary runs
+	on either. A name that states its platform beats one that says
+	<code>any</code>, so publishing both is safe.</p>
+
+	<p>If a release's names follow none of this, name the file yourself:</p>
+
+<pre><code>zap install https://github.com/owner/tool/releases/download/v1.0.0/whatever.tgz</code></pre>
+
+	<p>A <code>.sha256sum</code> published beside that file is verified when
+	present.</p>
+
 	<h2>What an install looks like</h2>
 
 <pre><code>~/.apps/org.example.tool/

@@ -100,7 +100,12 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		result, err = installer.InstallSource(ctx, httpClient(), src, builderFor(src.Owner, src.Name, ""))
 	default:
 		if isWebURL(source) {
-			return fmt.Errorf("%q is not a GitHub release or repository URL; expected https://github.com/{owner}/{repo} or https://github.com/{owner}/{repo}/releases/tag/{tag}", source)
+			// A direct link to an archive, which is how a release whose asset
+			// names say nothing about the platform is installed.
+			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
+			defer cancel()
+			result, err = installer.InstallURL(ctx, httpClient(), source)
+			break
 		}
 		result, err = installer.InstallArchive(source)
 	}

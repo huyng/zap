@@ -135,6 +135,9 @@ func (u *Upgrader) fetch(ctx context.Context, client *http.Client, receipt *bund
 		}
 		return i.fetchArchive(receipt.Source.URL)
 
+	case "url":
+		return i.fetchURL(ctx, client, receipt.Source.URL)
+
 	case "release":
 		// A receipt records either a fixed tag or .../releases/latest; update
 		// follows the latest release either way, since that is what a release

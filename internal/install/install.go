@@ -146,23 +146,7 @@ func (i *Installer) fetchArchive(archivePath string) (*fetched, error) {
 		return nil, err
 	}
 
-	unpacked := filepath.Join(staging, "unpacked")
-	if err := os.MkdirAll(unpacked, 0o700); err != nil {
-		os.RemoveAll(staging)
-		return nil, err
-	}
-
-	i.logf("unpacking %s", filepath.Base(archivePath))
-	if err := extractArchive(archivePath, unpacked); err != nil {
-		os.RemoveAll(staging)
-		return nil, err
-	}
-
-	if err := checkArchiveShape(unpacked, filepath.Base(archivePath)); err != nil {
-		os.RemoveAll(staging)
-		return nil, err
-	}
-	m, err := bundle.VerifyDir(unpacked)
+	m, err := i.unpack(staging, archivePath)
 	if err != nil {
 		os.RemoveAll(staging)
 		return nil, err
@@ -175,7 +159,7 @@ func (i *Installer) fetchArchive(archivePath string) (*fetched, error) {
 	}
 	return &fetched{
 		staging:  staging,
-		prepared: unpacked,
+		prepared: filepath.Join(staging, "unpacked"),
 		manifest: m,
 		receipt: &bundle.Receipt{
 			Source: bundle.ReceiptSource{
@@ -189,6 +173,151 @@ func (i *Installer) fetchArchive(archivePath string) (*fetched, error) {
 			},
 		},
 	}, nil
+}
+
+// InstallURL installs a bundle archive from a URL, without a release to choose
+// from. It is the escape hatch for a release whose asset names do not say which
+// platform they belong to: the caller names the file instead.
+//
+// A checksum published beside the archive, at <url>.sha256sum, is verified when
+// present. Without one the download is installed unverified, with a line saying
+// so.
+//
+// Args:
+//
+//	ctx: request context for the download.
+//	client: HTTP client to use.
+//	url: the archive's URL.
+//
+// Returns:
+//
+//	The installed app, or an error if the download, the checksum, or the archive
+//	itself is not usable.
+func (i *Installer) InstallURL(ctx context.Context, client *http.Client, url string) (*Result, error) {
+	f, err := i.fetchURL(ctx, client, url)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	return i.promote(f, i.mode())
+}
+
+// fetchURL downloads a bundle archive and unpacks it.
+func (i *Installer) fetchURL(ctx context.Context, client *http.Client, url string) (*fetched, error) {
+	staging, err := i.stagingDir()
+	if err != nil {
+		return nil, err
+	}
+
+	name := path.Base(url)
+	if name == "" || name == "." || name == "/" {
+		os.RemoveAll(staging)
+		return nil, fmt.Errorf("%s does not name a file", url)
+	}
+
+	i.logf("downloading %s", name)
+	download := filepath.Join(staging, name)
+	sha, err := downloadTo(ctx, client, url, download)
+	if err != nil {
+		os.RemoveAll(staging)
+		return nil, err
+	}
+	if err := i.verifySidecar(ctx, client, url, name, sha); err != nil {
+		os.RemoveAll(staging)
+		return nil, err
+	}
+
+	m, err := i.unpack(staging, download)
+	if err != nil {
+		os.RemoveAll(staging)
+		return nil, err
+	}
+
+	return &fetched{
+		staging:  staging,
+		prepared: filepath.Join(staging, "unpacked"),
+		manifest: m,
+		receipt: &bundle.Receipt{
+			Source: bundle.ReceiptSource{
+				Kind: "url",
+				URL:  url,
+			},
+			Artifact: bundle.ReceiptArtifact{
+				Name:      name,
+				SHA256:    sha,
+				FetchedAt: now(),
+			},
+		},
+	}, nil
+}
+
+// verifySidecar checks a download against a checksum published at <url>.sha256sum
+// when the server has one.
+//
+// A missing sidecar is not an error, because not every host publishes one; a
+// sidecar that disagrees is, and stops the install before anything is unpacked.
+//
+// Args:
+//
+//	ctx: request context.
+//	client: HTTP client to use.
+//	url: the archive's URL; the checksum is fetched from url+".sha256sum".
+//	name: the archive's file name, for messages.
+//	got: the digest of the downloaded file.
+//
+// Returns:
+//
+//	An error only when a published checksum does not match.
+func (i *Installer) verifySidecar(ctx context.Context, client *http.Client, url, name, got string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+".sha256sum", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil // no reachable sidecar is not a failed install
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		i.logf("no checksum published for %s; installing unverified", name)
+		return nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(string(body))
+	if len(fields) == 0 {
+		i.logf("the checksum published for %s is empty; installing unverified", name)
+		return nil
+	}
+	if !strings.EqualFold(fields[0], got) {
+		return fmt.Errorf("%s does not match the checksum published beside it: expected %s, downloaded %s",
+			name, fields[0], got)
+	}
+	i.logf("verified %s against its published checksum", name)
+	return nil
+}
+
+// unpack extracts an archive into staging/unpacked and verifies that it holds an
+// app root.
+func (i *Installer) unpack(staging, archivePath string) (*bundle.Manifest, error) {
+	unpacked := filepath.Join(staging, "unpacked")
+	if err := os.MkdirAll(unpacked, 0o700); err != nil {
+		return nil, err
+	}
+
+	i.logf("unpacking %s", filepath.Base(archivePath))
+	if err := extractArchive(archivePath, unpacked); err != nil {
+		return nil, err
+	}
+	if err := checkArchiveShape(unpacked, filepath.Base(archivePath)); err != nil {
+		return nil, err
+	}
+	return bundle.VerifyDir(unpacked)
 }
 
 // InstallRelease builds a bundle from a GitHub release asset and installs it.

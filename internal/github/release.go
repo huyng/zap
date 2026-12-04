@@ -189,11 +189,21 @@ func FetchAssets(ctx context.Context, client *http.Client, rel Release) ([]Asset
 	return assets, nil
 }
 
-// extensions we can download and the installer can unpack (§6).
-var archiveExts = []string{".tar.gz", ".tgz", ".zip"}
-
-// SelectAsset picks the best asset for the given platform by scoring asset
-// names against platform keywords.
+// SelectAsset picks the asset for a platform from a release's assets, by
+// reading the platform out of each file name.
+//
+// A name is read as whole tokens, not as a substring: a file must mention the
+// host platform between separators. That is what stops "win" matching "darwin",
+// and it means a name that mentions some other platform is rejected rather than
+// installed.
+//
+// An axis (operating system, architecture) that a name says nothing about
+// passes, since a name that mentions nothing cannot contradict anything. The
+// token "any" is the explicit way to say so, as in tool-linux-any.tar.gz, and
+// reads the same way; it exists so a name can state that it is portable.
+//
+// On macOS the architecture tokens universal and universal2 match both amd64 and
+// arm64, because a universal binary runs on either.
 //
 // Args:
 //
@@ -203,18 +213,13 @@ var archiveExts = []string{".tar.gz", ".tgz", ".zip"}
 //
 // Returns:
 //
-//	The best-scoring asset, or an error when nothing matches.
+//	The best asset, or an error listing what the release does publish.
 func SelectAsset(assets []Asset, goos, goarch string) (Asset, error) {
-	osKeys := platformOSKeywords(goos)
-	archKeys := platformArchKeywords(goarch)
-
-	// Suffixes that indicate checksums, signatures or side files.
-	skipSuffixes := []string{".sha256", ".sha512", ".md5", ".asc", ".sig", ".sbom", ".txt", ".json"}
-	// Name fragments that indicate source archives.
-	skipFragments := []string{"source", "src"}
+	hostOS := osAliases(goos)
+	hostArch := archAliases(goos, goarch)
 
 	best := Asset{}
-	bestScore := 0
+	bestScore := -1
 
 	for _, a := range assets {
 		lower := strings.ToLower(a.Name)
@@ -225,34 +230,178 @@ func SelectAsset(assets []Asset, goos, goarch string) (Asset, error) {
 			continue
 		}
 
-		score := 0
-		for _, k := range osKeys {
-			if strings.Contains(lower, k) {
-				score += 10
-			}
-		}
-		for _, k := range archKeys {
-			if strings.Contains(lower, k) {
-				score += 5
-			}
-		}
-		if score == 0 || score < bestScore {
+		osOK, osNamed := axisMatch(lower, hostOS, osVocabulary)
+		archOK, archNamed := axisMatch(lower, hostArch, archVocabulary)
+		if !osOK || !archOK {
 			continue
 		}
 
+		// A name that states the platform beats one that is silent or says
+		// "any", which beats being silent about both.
+		score := 0
+		if osNamed {
+			score += 2
+		}
+		if archNamed {
+			score++
+		}
+
 		// Ties go to .tar.gz, which is the format the spec prefers.
-		tieBreak := score == bestScore && strings.HasSuffix(lower, ".tar.gz") &&
-			!strings.HasSuffix(strings.ToLower(best.Name), ".tar.gz")
-		if score > bestScore || tieBreak {
+		tar := strings.HasSuffix(lower, ".tar.gz")
+		bestTar := strings.HasSuffix(strings.ToLower(best.Name), ".tar.gz")
+		if score > bestScore || (score == bestScore && tar && !bestTar) {
 			best = a
 			bestScore = score
 		}
 	}
 
-	if bestScore == 0 {
-		return Asset{}, fmt.Errorf("no asset for %s/%s", goos, goarch)
+	if bestScore < 0 {
+		return Asset{}, noAssetError(assets, goos, goarch)
 	}
 	return best, nil
+}
+
+// noAssetError names what the release publishes, so the reader can pick one by
+// hand or fix the release's naming.
+func noAssetError(assets []Asset, goos, goarch string) error {
+	names := make([]string, 0, len(assets))
+	for _, a := range assets {
+		names = append(names, a.Name)
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("the release has no assets")
+	}
+	return fmt.Errorf("no asset matches %s/%s. This release publishes %s; install one directly with zap install <url>",
+		goos, goarch, strings.Join(names, ", "))
+}
+
+// axisMatch reports whether a name is compatible with the host on one axis, and
+// whether the name actually stated that axis.
+//
+// A name stating the host's value matches. A name stating a different value on
+// the same axis does not: that is the case that used to install a darwin binary
+// on a Windows host. A name stating nothing matches, but is reported as
+// unnamed, so a name that does say where it belongs wins.
+func axisMatch(name string, host, vocabulary []string) (ok, named bool) {
+	if anyToken(name, host) {
+		return true, true
+	}
+	for _, token := range vocabulary {
+		if contains(host, token) {
+			continue
+		}
+		if hasToken(name, token) {
+			// Some other platform is named here, so this is not our asset.
+			return false, false
+		}
+	}
+	return true, false
+}
+
+// hasToken reports whether token appears in name as a whole word: the character
+// before and after it must be missing or not a letter or digit. Substring
+// matching is what let "win" match "darwin" and "x86" match "x86_64".
+func hasToken(name, token string) bool {
+	for from := 0; from+len(token) <= len(name); {
+		i := strings.Index(name[from:], token)
+		if i < 0 {
+			return false
+		}
+		i += from
+		before := i == 0 || !isWordByte(name[i-1])
+		end := i + len(token)
+		after := end == len(name) || !isWordByte(name[end])
+		if before && after {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}
+
+// isWordByte reports whether b continues a word, in which case a token cannot
+// start or end inside it.
+func isWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+func anyToken(name string, tokens []string) bool {
+	for _, t := range tokens {
+		if hasToken(name, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// files we can download and the installer can unpack (§6).
+var archiveExts = []string{".tar.gz", ".tgz", ".zip"}
+
+// Suffixes that indicate checksums, signatures or side files.
+var skipSuffixes = []string{".sha256", ".sha256sum", ".sha512", ".md5", ".asc", ".sig", ".sbom", ".txt", ".json"}
+
+// Name fragments that indicate source archives.
+var skipFragments = []string{"source", "src"}
+
+// osVocabulary is every operating-system token this tool knows, used to notice a
+// name that belongs to a different platform. The host's own tokens come from
+// osAliases.
+var osVocabulary = []string{
+	"linux", "darwin", "macos", "macosx", "osx", "windows", "win", "win32", "win64",
+	"freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "illumos", "android", "ios",
+}
+
+// archVocabulary is every architecture token this tool knows.
+var archVocabulary = []string{
+	"amd64", "x86_64", "x64", "arm64", "aarch64", "i386", "386", "i686",
+	"arm", "armv6", "armv7", "armv7l", "ppc64", "ppc64le", "s390x", "riscv64",
+	"universal", "universal2",
+}
+
+// osAliases are the names a release may use for goos.
+func osAliases(goos string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"darwin", "macos", "macosx", "osx"}
+	case "windows":
+		return []string{"windows", "win", "win32", "win64"}
+	case "linux":
+		return []string{"linux"}
+	default:
+		return []string{goos}
+	}
+}
+
+// archAliases are the names a release may use for goarch. On macOS a universal
+// binary is a binary for both amd64 and arm64, so those tokens are accepted on
+// either.
+func archAliases(goos, goarch string) []string {
+	var arch []string
+	switch goarch {
+	case "amd64":
+		arch = []string{"amd64", "x86_64", "x64"}
+	case "arm64":
+		arch = []string{"arm64", "aarch64"}
+	case "386":
+		arch = []string{"i386", "386", "i686"}
+	case "arm":
+		arch = []string{"arm", "armv6", "armv7", "armv7l"}
+	default:
+		arch = []string{goarch}
+	}
+	if goos == "darwin" && (goarch == "amd64" || goarch == "arm64") {
+		arch = append(arch, "universal", "universal2")
+	}
+	return arch
 }
 
 func hasAnySuffix(s string, suffixes []string) bool {
@@ -271,28 +420,4 @@ func containsAny(s string, fragments []string) bool {
 		}
 	}
 	return false
-}
-
-func platformOSKeywords(goos string) []string {
-	switch goos {
-	case "darwin":
-		return []string{"macos", "darwin", "osx"}
-	case "windows":
-		return []string{"windows", "win"}
-	default:
-		return []string{goos}
-	}
-}
-
-func platformArchKeywords(goarch string) []string {
-	switch goarch {
-	case "amd64":
-		return []string{"x86_64", "amd64"}
-	case "arm64":
-		return []string{"arm64", "aarch64"}
-	case "386":
-		return []string{"i386", "386", "x86"}
-	default:
-		return []string{goarch}
-	}
 }

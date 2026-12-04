@@ -134,9 +134,10 @@ bundled io.github.huyng.zap v1.0.0
 ```
 
 The archive is named `<id>-<os>-<arch>`, taken from the manifest and the two
-platform flags. Those tokens matter: `zap install <release-url>` picks an asset
-by matching them in the file name, so a release built without them cannot be
-found.
+platform flags, because `zap install <release-url>` picks an asset by reading the
+platform out of the file name. The naming rules are in the
+[docs](https://huyng.github.io/zap#naming), next to everything else about
+releases.
 
 Two things happen besides packing. `--version` records the version you pass in
 the archive's `app.toml`, so a release build does not have to rewrite the
