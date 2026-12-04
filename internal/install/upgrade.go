@@ -32,8 +32,6 @@ type UpgradeResult struct {
 	// From is the installed version, To the version the source offers.
 	From string
 	To   string
-	// Ref is the tag or commit the new version came from, when there is one.
-	Ref string
 	// Changed reports whether the source offers something different from what
 	// is installed.
 	Changed bool
@@ -103,7 +101,6 @@ func (u *Upgrader) Upgrade(ctx context.Context, client *http.Client, id, goos, g
 	}
 
 	result.To = f.manifest.Version
-	result.Ref = f.receipt.Source.Ref
 	result.Changed = f.manifest.Version != current.Version ||
 		f.receipt.Artifact.SHA256 != receipt.Artifact.SHA256
 
@@ -139,12 +136,19 @@ func (u *Upgrader) fetch(ctx context.Context, client *http.Client, receipt *bund
 		return i.fetchURL(ctx, client, receipt.Source.URL)
 
 	case "release":
-		// A receipt records either a fixed tag or .../releases/latest; update
-		// follows the latest release either way, since that is what a release
-		// source means.
+		// The receipt records the repository, and update follows its latest
+		// release: a release install tracks the newest release, not the tag it
+		// was built from. Older receipts recorded a .../releases/tag/<tag> or
+		// .../releases/latest URL, which ParseReleaseSource still reads, so the
+		// tag in those is accepted and ignored rather than trusted.
 		repo, _, err := github.ParseReleaseSource(receipt.Source.URL)
 		if err != nil {
-			return nil, fmt.Errorf("reading the recorded release URL %q: %w", receipt.Source.URL, err)
+			// A repository URL, which is what current receipts hold.
+			if r, repoErr := github.ParseRepoURL(receipt.Source.URL); repoErr == nil {
+				repo = r
+			} else {
+				return nil, fmt.Errorf("reading the recorded release URL %q: %w", receipt.Source.URL, err)
+			}
 		}
 
 		latest, err := github.LatestRelease(ctx, client, repo)

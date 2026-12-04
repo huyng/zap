@@ -85,8 +85,5 @@ func originOf(root string) string {
 	if err != nil || receipt == nil || receipt.Source.URL == "" {
 		return "-"
 	}
-	if receipt.Source.Ref != "" && receipt.Source.Kind == "repo" {
-		return receipt.Source.URL + "@" + receipt.Source.Ref[:min(len(receipt.Source.Ref), 7)]
-	}
 	return receipt.Source.URL
 }

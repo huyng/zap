@@ -211,10 +211,78 @@ entrypoint = "bin/tool"      # optional: omit for a payload that runs nothing</c
 ├── cache/            # regenerable
 └── run/              # session-scoped</code></pre>
 
-	<p><code>receipt.toml</code> records the source, the artifact's SHA-256 and
-	which <code>zap</code> installed it. It is what <code>update</code> reads to
-	decide what to fetch again, is never shipped inside a bundle, and is deleted
-	with the installation.</p>
+	<p><code>receipt.toml</code> records where the install came from, the
+	artifact's SHA-256 and which <code>zap</code> installed it. It is what
+	<code>update</code> reads to decide what to fetch again, is never shipped
+	inside a bundle, and is deleted with the installation.</p>
+
+	<p><code>ref</code> records the revision that was installed: the release tag,
+	or the commit hash for a repository. It is a record, not a preference —
+	<code>update</code> follows whatever the source offers now, so it will move
+	an install made at <code>v0.1.1</code> on to the latest release. The receipt
+	keeps saying <code>v0.1.1</code>, which is what was asked for, while
+	<code>app.toml</code> shows what is installed at present.</p>
+
+	<h2 id="updating">Updating</h2>
+
+	<p><code>zap update &lt;id&gt;</code> re-fetches whatever the install's
+	receipt names, and <code>zap update --all</code> does it for everything in the
+	scope. What gets fetched depends on how the app was installed, which the
+	receipt's <code>kind</code> records:</p>
+
+	<table>
+		<tr>
+			<th>Installed from</th>
+			<th><code>update</code> fetches</th>
+		</tr>
+		<tr>
+			<td>A release URL</td>
+			<td>The repository's <strong>latest release</strong>, with platform
+			selection run again</td>
+		</tr>
+		<tr>
+			<td>A repository URL</td>
+			<td>The <strong>head of the default branch</strong> at that moment</td>
+		</tr>
+		<tr>
+			<td>A URL to an archive</td>
+			<td><strong>That same URL</strong> again; its
+			<code>.sha256sum</code> is checked when the host publishes one</td>
+		</tr>
+		<tr>
+			<td>A local archive file</td>
+			<td><strong>That same file</strong> again, by path. If it has been
+			deleted, the update fails</td>
+		</tr>
+	</table>
+
+	<p>Update follows the source, not the revision you installed. A release
+	install tracks the latest release even if you installed from a specific tag.
+	The receipt's <code>ref</code> keeps recording the tag or commit you asked
+	for, so the file still says what was installed; what is on disk is what
+	<code>app.toml</code>'s <code>version</code> says.</p>
+
+	<p>An install is only replaced when something differs: a different
+	<code>version</code>, or the same version with a different artifact digest.
+	Republishing a release at the same version is therefore installed like any
+	other change. Version strings carry no ordering, so <code>update</code> can
+	tell you a source offers something <em>different</em>, not something newer;
+	<code>--check</code> reports the change and installs nothing.</p>
+
+	<p>An upgrade replaces <code>app.toml</code> and <code>contents/</code>. The
+	mutable directories — <code>data/</code>, <code>cache/</code> and
+	<code>run/</code> — are moved across untouched, and the new tree arrives by
+	rename so <code>contents/</code> is never a mixture of two builds. If the
+	bundle now declares a different <code>id</code> than the installed app, the
+	upgrade is refused rather than replacing something else.</p>
+
+	<p>Three things cannot be updated: an app with no receipt (reinstall it to
+	record one), a local archive that has been deleted, and a source that now
+	builds a different id.</p>
+
+<pre><code>zap update io.github.zap
+zap update --all
+zap update --check --all</code></pre>
 
 	<h2>What it leaves out</h2>
 

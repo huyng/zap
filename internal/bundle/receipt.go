@@ -26,7 +26,14 @@ type ReceiptSource struct {
 	Kind string
 	// URL is the release, repository, or local archive it was taken from.
 	URL string
-	// Ref is the tag or commit that was installed, when there is one.
+	// Ref is what was installed: the release tag, the commit hash, or empty
+	// when the source names no revision. It records the revision a user asked
+	// for, so an install made from a specific tag can be told apart from one
+	// that followed the latest.
+	//
+	// It is a record, not a preference. Nothing reads it to decide what to
+	// install next: an install tracks its source's latest, whichever revision
+	// it started at.
 	Ref string
 }
 
@@ -35,6 +42,7 @@ type ReceiptArtifact struct {
 	// Name is the file name that was downloaded or read.
 	Name string
 	// SHA256 is the digest of that file, so a later fetch can be compared.
+	// Modern receipts record it.
 	SHA256 string
 	// FetchedAt is an RFC 3339 timestamp.
 	FetchedAt string

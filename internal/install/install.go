@@ -405,8 +405,11 @@ func (i *Installer) fetchRelease(ctx context.Context, client *http.Client, rel g
 		receipt: &bundle.Receipt{
 			Source: bundle.ReceiptSource{
 				Kind: "release",
-				URL:  rel.URL(),
-				Ref:  rel.Tag,
+				// The repository, which is what update follows, and the tag,
+				// which is what the user asked for. The two are separate facts:
+				// URL says where to look next, Ref says what was installed.
+				URL: rel.RepoURL(),
+				Ref: rel.Tag,
 			},
 			Artifact: bundle.ReceiptArtifact{
 				Name:      asset.Name,
@@ -521,8 +524,10 @@ func (i *Installer) fetchSource(ctx context.Context, client *http.Client, src gi
 		receipt: &bundle.Receipt{
 			Source: bundle.ReceiptSource{
 				Kind: "repo",
-				URL:  src.Repo.URL(),
-				Ref:  src.SHA,
+				// The repository, which update follows, and the commit, which
+				// is what was installed.
+				URL: src.Repo.URL(),
+				Ref: src.SHA,
 			},
 			Artifact: bundle.ReceiptArtifact{
 				Name:      filepath.Base(download),
@@ -566,6 +571,13 @@ func (i *Installer) promote(f *fetched, mode promoteMode) (*Result, error) {
 		}
 	}
 
+	// Read the old receipt before the swap replaces it: the revision the user
+	// originally installed lives there, and place() is about to remove it.
+	var previous *bundle.Receipt
+	if mode == promoteUpgrade {
+		previous, _ = bundle.LoadReceipt(filepath.Join(target, bundle.ReceiptFile))
+	}
+
 	if err := i.place(f.prepared, target); err != nil {
 		return nil, err
 	}
@@ -575,7 +587,7 @@ func (i *Installer) promote(f *fetched, mode promoteMode) (*Result, error) {
 
 	// recordReceipt runs after the tree is in place, so a failed receipt write
 	// never leaves a root that claims to be installed but has no contents/.
-	if err := i.recordReceipt(target, f.receipt); err != nil {
+	if err := i.recordReceipt(target, f.receipt, previous); err != nil {
 		return nil, err
 	}
 
@@ -589,9 +601,17 @@ func (i *Installer) promote(f *fetched, mode promoteMode) (*Result, error) {
 // recordReceipt writes receipt.toml for a finished install (§6.1). A receipt
 // with nothing to say is not written at all, which keeps an app root down to
 // app.toml and contents/ when there is nothing to record.
-func (i *Installer) recordReceipt(root string, r *bundle.Receipt) error {
+//
+// An upgrade passes the receipt it replaced as previous, so the revision the
+// user originally installed survives. Everything else in the receipt describes
+// the installation as it stands now; Ref describes what was asked for, and
+// update must not quietly overwrite it with whatever latest happened to be.
+func (i *Installer) recordReceipt(root string, r, previous *bundle.Receipt) error {
 	if r == nil {
 		return nil
+	}
+	if previous != nil && previous.Source.Ref != "" {
+		r.Source.Ref = previous.Source.Ref
 	}
 	if i.Tool.Name != "" {
 		r.Installer = bundle.ReceiptInstaller{

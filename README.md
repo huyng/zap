@@ -109,6 +109,13 @@ zap update --all
 
 A Github `release` source updates to the repository's latest release.  A Github `repo` source updates to the latest commit of the default branch.
 
+Neither is pinned by the version you installed: a release install tracks the
+latest release, and a repo install tracks the branch head. The receipt's `ref`
+records the tag or commit you asked for, so it stays `v0.1.1` after `update` has
+moved you to a newer release — a record of what was installed, not a promise to
+stay there. The full rules, including what happens to `data/` and when an
+upgrade is refused, are in the [docs](https://huyng.github.io/zap#updating).
+
 ### Publishing a bundle
 
 `zap bundle <dir>` packs a directory tree into an archive you can publish as a release

@@ -22,10 +22,16 @@ func (r Release) String() string {
 	return fmt.Sprintf("%s/%s@%s", r.Owner, r.Repo, r.Tag)
 }
 
-// URL is the page a human would open for this release, and is what a receipt
-// records as its source.
+// URL is the page a human would open for this release.
 func (r Release) URL() string {
 	return fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", r.Owner, r.Repo, r.Tag)
+}
+
+// RepoURL is the repository the release belongs to. A receipt records this
+// rather than Release.URL, because an install from a release tracks the
+// repository's latest release rather than the tag it happened to be built from.
+func (r Release) RepoURL() string {
+	return Repo{Owner: r.Owner, Name: r.Repo}.URL()
 }
 
 // LatestRelease finds the newest non-draft, non-prerelease release of repo.
